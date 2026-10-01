@@ -4,7 +4,7 @@ SQL, no mesmo formato das demais leis (ver api/database/CONTEUDO.md).
 
 Cada lei tem um script fino (`parse_cpp.py`, `parse_ctn.py`,
 `parse_codigo_eleitoral.py`, `parse_cdc.py`, `parse_ctb.py`, `parse_cppm.py`,
-`parse_cpm.py`) que só declara a configuração (`Lei`) e chama
+`parse_cpm.py` e as leis trabalhistas) que só declara a configuração (`Lei`) e chama
 `executar()`. Os parsers antigos (Constituição, Código Civil, Código Penal,
 CPC) continuam independentes.
 
@@ -46,7 +46,12 @@ class Lei:
     # Fórmula de abertura do texto (antes dela vêm o cabeçalho do site, a
     # ementa e links) e do encerramento (data e assinaturas).
     inicio: str = "O PRESIDENTE DA REP"
-    categoria_id: int = 2  # "codigos"
+    categoria_id: int = 2
+    categoria_slug: str = "codigos"
+    categoria_nome: str = "Códigos"
+    # Regex de um parágrafo que encerra o texto, além das assinaturas ("Brasília,
+    # …") — para a CLT, cujo fim não tem assinatura e sim os quadros anexos.
+    fim: str = ""
     # Cabeçalhos centralizados sem numeral (ex. "DISPOSIÇÕES FINAIS E
     # TRANSITÓRIAS"): regex do texto inteiro. Encerram a hierarquia em vigor e
     # viram o próprio rótulo estrutural dos artigos seguintes.
@@ -61,9 +66,10 @@ class Lei:
 # Código Eleitoral. O sufixo de letra ("3º-A", "121-A", "359-M-A") vem colado ao número ou ao
 # ordinal — nunca com espaço: "Art. 120 - A sentença..." é um separador seguido
 # de frase que começa com "A", e não o artigo 120-A. A exceção é "Art. 7º -A."
-# (CTB): espaço entre o ordinal e o hífen, mas hífen colado na letra.
+# (CTB): espaço entre o ordinal e o hífen, mas hífen colado na letra. "Art. 401A."
+# (CLT) não tem hífen nenhum — vira 401-A.
 RE_ARTIGO = re.compile(
-    r"^A\s?(?:rt|r|t)\.?\s*(\d+(?:\.\d+)?(?:\s\d(?=\.\s))?)\s?(?:[ºo°](?:\s(?=-[A-Z]))?)?(-[A-Z](?:-[A-Z])?)?(?![A-Za-zÀ-ú])[\s.\-–]*(.*)$", re.S
+    r"^A\s?(?:rt|r|t)\.{0,2}\s*(\d+(?:\.\d+)?(?:\s\d(?=\.\s))?)(?!\d)\s?(?:[ºo°](?:\s(?=-[A-Z]))?)?(-[A-Z](?:-[A-Z])?|[A-Z](?=\.))?(?![A-Za-zÀ-ú])[\s.\-–]*(.*)$", re.S
 )
 # Vários artigos revogados num único parágrafo ("Art. 1.620. a 1.629. ..." ou
 # "Art. 187. (Revogado...) Art. 188. (Revogado...)").
@@ -80,11 +86,12 @@ RE_PARAGRAFO = re.compile(
     r"^§\.?\s*(\d+)\s*(?:[ºo°])?\s*(?:-([A-Z](?:-[A-Z])?)\b|([A-Z])(?=\s+\((?:VETADO|Revogad)))?\.?\s*[-–]?\s*(.*)$", re.S
 )
 # Traço opcional: "III perda..." (sem traço) é um typo real do texto oficial.
-RE_INCISO = re.compile(r"^([IVXLCDM][IVXLCDMl]*)(?:\s*[-–]\s*|\s+)(.*)$", re.S)
+# Sufixo colado ao numeral: "II-A - (revogado)" (CTB, Art. 10).
+RE_INCISO = re.compile(r"^([IVXLCDM][IVXLCDMl]*(?:-[A-Z](?![A-Za-zÀ-ú]))?)(?:\s*[-–]\s*|\s+)(.*)$", re.S)
 RE_ALINEA = re.compile(r"^([a-z])\)\s*(.*)$", re.S)
 # Item de alínea: "1 - bicicleta;" ou "1. 110 km/h ..." (CTB, Arts. 61 e 96). Só
 # vale com uma alínea aberta — número solto no começo de linha é texto comum.
-RE_ITEM = re.compile(r"^(\d{1,2})\s*[.\-–]\s+(.*)$", re.S)
+RE_ITEM = re.compile(r"^(\d{1,2})\s*[.\-–)]\s+(.*)$", re.S)  # "1)" na CLT (Art. 678)
 
 NUMERAL = (
     r"[IVXLCDM]+(?:-[A-Z])?|PRIMEIR[OA]|SEGUND[OA]|TERCEIR[OA]|QUART[OA]|QUINT[OA]|SEXT[OA]|"
@@ -106,9 +113,10 @@ ROTULO = {
 
 # "(Revogado...)" e "(VETADO)" recebem o mesmo selo no app — um dispositivo
 # vetado também nunca teve força de lei.
-RE_REVOGADO_INICIO = re.compile(r"^\(?(revogad[ao]s?|vetado)\b", re.I)
+RE_REVOGADO_INICIO = re.compile(r"^\(?(revogad[ao]s?|vetado|suprimid[ao]s?)\b", re.I)
 # Linhas soltas que são só links/etiquetas do site, nunca texto de lei.
-RUIDO = {"vigência", "produção de efeitos", "texto compilado", "vide", "*"}
+# "Vigência encerrada" marca redação de medida provisória que caducou (CLT).
+RUIDO = {"vigência", "produção de efeitos", "texto compilado", "vide", "*", "vigência encerrada"}
 
 
 # Notas de emenda no fim de uma linha, com os links "Vigência"/"Produção de efeitos".
@@ -117,6 +125,9 @@ RE_NOTAS_FINAIS = re.compile(
     r"(?:\s*(?:\((?:Reda|Inclu|Revog|Vig|Vide|Produ|Acrescid|Renumerad)[^()]*\)?|Vig[eê]ncia|Produ[cç][aã]o de efeitos))+\s*$",
     re.I,
 )
+
+
+RE_FRAGMENTO_DE_NOTA = re.compile(r"^[,\s]*com vig[eê]ncia suspensa\b", re.I)
 
 
 def limpar_texto(txt: str) -> str:
@@ -275,6 +286,13 @@ class Artigo:
 
 
 def adicionar_dispositivo(artigo, pilha_nivel, tipo, rotulo, texto, nivel):
+    # O mesmo dispositivo duas vezes seguidas, a primeira revogada, são redações sucessivas (ex. "§ 5º
+    # (Revogado pela MP 955) (Vigência encerrada)" e o § 5º que voltou a valer, na
+    # CLT): fica a mais recente, que o Planalto põe por último.
+    if artigo.dispositivos:
+        ultimo = artigo.dispositivos[-1]
+        if (ultimo["tipo"], ultimo["rotulo"], ultimo["nivel"]) == (tipo, rotulo, nivel) and ultimo["revogado"]:
+            artigo.dispositivos.pop()
     parent_idx = pilha_nivel.get(nivel - 1) if nivel > 1 else None
     artigo.dispositivos.append({
         "tipo": tipo, "rotulo": rotulo, "texto": texto, "nivel": nivel,
@@ -294,7 +312,8 @@ def interpretar(lei: Lei, depurar: bool):
     inicio = next(i for i, (_, t, _, _) in enumerate(paragrafos) if t.startswith(lei.inicio))
     fim = next(
         (i for i in range(inicio + 1, len(paragrafos))
-         if re.match(r"^((Bras[ií]lia|Rio de Janeiro),\s+(em\s+)?\d|Este texto n[aã]o substitui)", paragrafos[i][1])),
+         if re.match(r"^((Bras[ií]lia|Rio de Janeiro),\s+(em\s+)?\d|Este texto n[aã]o substitui)", paragrafos[i][1])
+         or (lei.fim and re.match(lei.fim, paragrafos[i][1]))),
         len(paragrafos),
     )
 
@@ -434,6 +453,20 @@ def interpretar(lei: Lei, depurar: bool):
         aguardando = None
         ultimo_cabecalho = None
 
+        # Sobras de trechos riscados: "º (Vigência encerrada)", ") (Revogado pela Lei
+        # nº X)" (nada além de pontuação fora da nota) e o fim de nota "com vigência
+        # suspensa pelo Decreto-lei nº 8.987-A, de 1946)" (CLT).
+        sem_notas_inicio = re.sub(RE_NOTAS_FINAIS, "", texto)
+        if "encerrada" in texto:  # "(Vigência encerrada)) (Vigência encerrada))": parênteses desbalanceados
+            sem_notas_inicio = re.sub(r"\([^()]*\)", "", sem_notas_inicio)
+        sem_rotulo = not re.search(r"[A-Za-zÀ-ú§]", sem_notas_inicio) and (
+            not re.match(r"^\s*\d+\s*[.\-–)]", sem_notas_inicio) or "encerrada" in texto  # "3. (revogado)" é item
+        )
+        if (sem_rotulo and not eh_nota(texto)) or RE_FRAGMENTO_DE_NOTA.match(texto):
+            if depurar and artigo_atual is not None:
+                nao_reconhecidas.append(f"[Art. {artigo_atual.numero}] (sobra descartada) {texto[:80]}")
+            continue
+
         blocos = RE_MULTI_REVOGADO.findall(texto)
         if len(blocos) >= 2:
             for numero, revtxt in blocos:
@@ -460,12 +493,17 @@ def interpretar(lei: Lei, depurar: bool):
 
         m = RE_ARTIGO.match(texto)
         if m:
-            numero = re.sub(r"[.\s]", "", m.group(1)) + (m.group(2) or "")
+            sufixo = m.group(2) or ""
+            numero = re.sub(r"[.\s]", "", m.group(1)) + (sufixo if not sufixo or sufixo.startswith("-") else f"-{sufixo}")
             resto = m.group(3).strip()
             artigo_atual = Artigo(numero, contexto(), descricao_atual())
             artigo_atual.rubrica = rubrica
             artigo_atual.caput = resto
             artigo_atual.revogado = bool(RE_REVOGADO_INICIO.match(resto))
+            # Artigo repetido em sequência: redações sucessivas (revogado por MP que
+            # caducou, ou revogado e depois revigorado — Art. 500 da CLT). Fica a última.
+            if artigos and artigos[-1].numero == numero:
+                artigos.pop()
             artigos.append(artigo_atual)
             pilha_nivel = {}
             nivel_container = 0
@@ -554,7 +592,45 @@ def interpretar(lei: Lei, depurar: bool):
         sys.stderr.write(f"--- {len(nao_reconhecidas)} linhas não reconhecidas ---\n")
         for linha in nao_reconhecidas:
             sys.stderr.write(linha + "\n")
-    return artigos
+    return preencher_lacunas(artigos, html, depurar)
+
+
+RE_NOTA_DE_REVOGACAO = re.compile(r"\((?:Revogad|Suprimid)[^()]*\)", re.I)
+
+
+def preencher_lacunas(artigos, html, depurar):
+    """Artigo revogado com o texto inteiro riscado (rótulo incluído) some da
+    numeração — na CLT, vários (Arts. 18, 28, 88...). Se o HTML tem a âncora
+    `name="artN"` do número que falta, o artigo é recriado como revogado, com a
+    nota "(Revogado/Suprimido ...)" que aparece fora do riscado, ou "(Revogado)"."""
+    def base(numero):
+        m = re.fullmatch(r"(\d+)", numero)
+        return int(m.group(1)) if m else None
+
+    resultado = []
+    for i, artigo in enumerate(artigos):
+        resultado.append(artigo)
+        proximo = artigos[i + 1] if i + 1 < len(artigos) else None
+        inicio_num = base(re.match(r"\d+", artigo.numero).group())
+        fim_num = base(re.match(r"\d+", proximo.numero).group()) if proximo else None
+        # Lacunas grandes indicam erro de leitura, não artigo revogado: não preenche.
+        if fim_num is None or fim_num <= inicio_num + 1 or fim_num - inicio_num > 20:
+            continue
+        for n in range(inicio_num + 1, fim_num):
+            ancora = re.search(rf'name="art{n}"', html)
+            if not ancora:
+                continue
+            seguinte = re.search(rf'name="art{n + 1}"', html[ancora.end():])
+            trecho = html[ancora.end(): ancora.end() + (seguinte.start() if seguinte else 20000)]
+            trecho = re.sub(r"<strike\b.*?</strike>", " ", trecho, flags=re.S | re.I)
+            nota = RE_NOTA_DE_REVOGACAO.search(limpar_texto(html_para_texto(trecho)))
+            recriado = Artigo(str(n), artigo.contexto, artigo.descricao)
+            recriado.caput = nota.group(0) if nota else "(Revogado)"
+            recriado.revogado = True
+            resultado.append(recriado)
+            if depurar:
+                sys.stderr.write(f"[Art. {n}] recriado pela âncora: {recriado.caput}\n")
+    return resultado
 
 
 def sql_str(v):
@@ -579,7 +655,7 @@ def emitir_sql(lei: Lei, artigos: list):
     out.write(f"DELETE FROM leis WHERE id = {lei.lei_id};\n")
     out.write("SET FOREIGN_KEY_CHECKS=1;\n\n")
 
-    out.write(f"INSERT IGNORE INTO categorias (id, slug, nome) VALUES ({lei.categoria_id}, 'codigos', 'Códigos');\n\n")
+    out.write(f"INSERT IGNORE INTO categorias (id, slug, nome) VALUES ({lei.categoria_id}, {sql_str(lei.categoria_slug)}, {sql_str(lei.categoria_nome)});\n\n")
     out.write("INSERT INTO leis (id, categoria_id, slug, titulo, descricao, fonte_url) VALUES\n")
     out.write(
         f"({lei.lei_id}, {lei.categoria_id}, {sql_str(lei.slug)}, {sql_str(lei.titulo)}, "

@@ -2,13 +2,14 @@ import SwiftUI
 
 /// Seções da Biblioteca, na ordem em que aparecem.
 enum CategoriaDaBiblioteca: CaseIterable {
-    case constituicao, codigosPrincipais, justicaMilitar
+    case constituicao, codigosPrincipais, justicaMilitar, direitoDoTrabalho
 
     var titulo: String {
         switch self {
         case .constituicao: "Constituição"
         case .codigosPrincipais: "Códigos principais"
         case .justicaMilitar: "Justiça Militar"
+        case .direitoDoTrabalho: "Direito do Trabalho"
         }
     }
 }
@@ -18,6 +19,7 @@ enum CategoriaDaBiblioteca: CaseIterable {
 enum Livro: CaseIterable, Identifiable {
     case constituicao, codigoCivil, codigoPenal, codigoProcessoCivil, codigoProcessoPenal, codigoTributarioNacional, codigoEleitoral
     case codigoDefesaConsumidor, codigoTransitoBrasileiro, codigoPenalMilitar, codigoProcessoPenalMilitar
+    case clt, leiFGTS, leiTrabalhoTemporario, leiEstagio, leiGreve, leiTrabalhoDomestico
 
     var id: Self { self }
 
@@ -27,6 +29,7 @@ enum Livro: CaseIterable, Identifiable {
         switch self {
         case .constituicao: [.constituicao]
         case .codigoPenalMilitar, .codigoProcessoPenalMilitar: [.codigosPrincipais, .justicaMilitar]
+        case .clt, .leiFGTS, .leiTrabalhoTemporario, .leiEstagio, .leiGreve, .leiTrabalhoDomestico: [.direitoDoTrabalho]
         default: [.codigosPrincipais]
         }
     }
@@ -47,6 +50,12 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: CodigoTransitoBrasileiroView.slug
         case .codigoPenalMilitar: CodigoPenalMilitarView.slug
         case .codigoProcessoPenalMilitar: CodigoProcessoPenalMilitarView.slug
+        case .clt: ConsolidacaoLeisTrabalhoView.slug
+        case .leiFGTS: LeiFGTSView.slug
+        case .leiTrabalhoTemporario: LeiTrabalhoTemporarioView.slug
+        case .leiEstagio: LeiEstagioView.slug
+        case .leiGreve: LeiGreveView.slug
+        case .leiTrabalhoDomestico: LeiTrabalhoDomesticoView.slug
         }
     }
 
@@ -64,6 +73,12 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: CodigoTransitoBrasileiroView.titulo
         case .codigoPenalMilitar: CodigoPenalMilitarView.titulo
         case .codigoProcessoPenalMilitar: CodigoProcessoPenalMilitarView.titulo
+        case .clt: ConsolidacaoLeisTrabalhoView.titulo
+        case .leiFGTS: LeiFGTSView.titulo
+        case .leiTrabalhoTemporario: LeiTrabalhoTemporarioView.titulo
+        case .leiEstagio: LeiEstagioView.titulo
+        case .leiGreve: LeiGreveView.titulo
+        case .leiTrabalhoDomestico: LeiTrabalhoDomesticoView.titulo
         }
     }
 
@@ -73,9 +88,10 @@ enum Livro: CaseIterable, Identifiable {
     }
 
     /// Botão que leva ao livro inteiro: "Constituição Completa", "Código Civil
-    /// Completo" — concorda com o gênero do nome.
+    /// Completo", "Lei de Greve Completa" — concorda com o gênero do nome.
     var tituloDoLivroCompleto: String {
-        self == .constituicao ? "\(titulo) Completa" : "\(titulo) Completo"
+        let feminino = ["Constituição", "Consolidação", "Lei"].contains { titulo.hasPrefix($0) }
+        return feminino ? "\(titulo) Completa" : "\(titulo) Completo"
     }
 
     /// Texto do card, que pode ser mais curto que o título pra caber na grade.
@@ -88,6 +104,9 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: "Trânsito"
         case .codigoPenalMilitar: "Penal Militar"
         case .codigoProcessoPenalMilitar: "Proc. Militar"
+        case .clt: "CLT"
+        case .leiTrabalhoTemporario: "Temporário"
+        case .leiTrabalhoDomestico: "Doméstico"
         default: titulo
         }
     }
@@ -107,12 +126,22 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: ["ctb"]
         case .codigoPenalMilitar: ["cpm"]
         case .codigoProcessoPenalMilitar: ["cppm"]
+        case .clt: ["clt"]
+        case .leiFGTS: ["fgts"]
+        case .leiTrabalhoTemporario: []
+        case .leiEstagio: []
+        case .leiGreve: []
+        case .leiTrabalhoDomestico: ["lc150"]
         }
     }
 
     /// Classificação usada pelos filtros da busca (`FiltrosDaBusca`).
     var tipo: TipoDeNorma {
-        self == .constituicao ? .constituicao : .codigo
+        switch self {
+        case .constituicao: .constituicao
+        case .leiFGTS, .leiTrabalhoTemporario, .leiEstagio, .leiGreve, .leiTrabalhoDomestico: .lei
+        default: .codigo  // a CLT entra como código
+        }
     }
 
     var area: AreaDoDireito {
@@ -125,6 +154,7 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoDefesaConsumidor: .consumidor
         case .codigoTransitoBrasileiro: .transito
         case .codigoPenalMilitar, .codigoProcessoPenalMilitar: .militar
+        case .clt, .leiFGTS, .leiTrabalhoTemporario, .leiEstagio, .leiGreve, .leiTrabalhoDomestico: .trabalho
         }
     }
 
@@ -167,6 +197,12 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: "car.fill"
         case .codigoPenalMilitar: "shield.lefthalf.filled"
         case .codigoProcessoPenalMilitar: "star.circle.fill"
+        case .clt: "briefcase.fill"
+        case .leiFGTS: "dollarsign.circle.fill"
+        case .leiTrabalhoTemporario: "clock.fill"
+        case .leiEstagio: "graduationcap.fill"
+        case .leiGreve: "megaphone.fill"
+        case .leiTrabalhoDomestico: "house.fill"
         }
     }
 
@@ -183,6 +219,12 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: .cyan
         case .codigoPenalMilitar: .brown
         case .codigoProcessoPenalMilitar: .gray
+        case .clt: .blue
+        case .leiFGTS: .green
+        case .leiTrabalhoTemporario: .orange
+        case .leiEstagio: .purple
+        case .leiGreve: .red
+        case .leiTrabalhoDomestico: .teal
         }
     }
 
@@ -200,6 +242,12 @@ enum Livro: CaseIterable, Identifiable {
         case .codigoTransitoBrasileiro: CodigoTransitoBrasileiroView()
         case .codigoPenalMilitar: CodigoPenalMilitarView()
         case .codigoProcessoPenalMilitar: CodigoProcessoPenalMilitarView()
+        case .clt: ConsolidacaoLeisTrabalhoView()
+        case .leiFGTS: LeiFGTSView()
+        case .leiTrabalhoTemporario: LeiTrabalhoTemporarioView()
+        case .leiEstagio: LeiEstagioView()
+        case .leiGreve: LeiGreveView()
+        case .leiTrabalhoDomestico: LeiTrabalhoDomesticoView()
         }
     }
 }

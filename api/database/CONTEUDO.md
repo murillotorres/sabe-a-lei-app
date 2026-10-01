@@ -327,6 +327,57 @@ com o motor alterado saem **idênticos** aos anteriores (sem regressão).
 - Itens aparecem no app com a bolinha cinza padrão (o tipo `item` não tem cor própria em
   `ArtigoDetailView`).
 
+## Direito do Trabalho: CLT, FGTS, Trabalho Temporário, Estágio, Greve e Trabalho Doméstico
+
+Mesmo motor, scripts `parse_clt.py`, `parse_fgts.py`, `parse_temporario.py`, `parse_estagio.py`,
+`parse_greve.py`, `parse_domestico.py` (HTML `<nome>_raw.html`, seed `seed_<nome>.sql`).
+
+| Lei (`lei_id`) | Slug | Artigos | Dispositivos | `artigos.id` | `artigo_dispositivos.id` |
+|---|---|---|---|---|---|
+| CLT, DL 5.452/1943 (12) | `consolidacao-leis-trabalho-1943` | 1.027 | 2.047 | 7150–8176 | 14488–16534 |
+| FGTS, Lei 8.036/1990 (13) | `lei-fgts-1990` | 49 | 313 | 8177–8225 | 16535–16847 |
+| Trabalho Temporário, Lei 6.019/1974 (14) | `lei-trabalho-temporario-1974` | 30 | 68 | 8226–8255 | 16848–16915 |
+| Estágio, Lei 11.788/2008 (15) | `lei-estagio-2008` | 22 | 57 | 8256–8277 | 16916–16972 |
+| Greve, Lei 7.783/1989 (16) | `lei-greve-1989` | 19 | 32 | 8278–8296 | 16973–17004 |
+| Trabalho Doméstico, LC 150/2015 (17) | `lei-trabalho-domestico-2015` | 48 | 127 | 8297–8344 | 17005–17131 |
+
+**Categoria nova:** a CLT fica em `codigos`; as outras cinco em `leis` (id 3, "Leis"), criada pelo
+próprio seed com `INSERT IGNORE` (`Lei.categoria_id/categoria_slug/categoria_nome`).
+
+Conferido: numeração sem lacunas nem duplicatas nas seis.
+
+### CLT
+
+- **Início e fim**: o HTML abre com o decreto-lei de aprovação (2 artigos e assinaturas de 1943);
+  o texto da CLT começa em "CONSOLIDAÇÃO DAS LEIS DO TRABALHO" (`inicio`) e termina antes do "ANEXO"
+  (quadro do art. 577, `Lei.fim`), que ficou de fora.
+- **Artigos recriados pela âncora** (16): artigos revogados/suprimidos com o texto **inteiro**
+  riscado, rótulo incluído (Arts. 18, 28, 30, 88, 287, 375, 387, 686, 691, 692, 695, 698, 703–706).
+  `preencher_lacunas()` recria o número quando o HTML tem `name="artN"`, como revogado, com a nota
+  "(Revogado/Suprimido pelo …)" que aparece fora do riscado. Só preenche lacunas de até 20 números
+  (lacuna maior é erro de leitura, não revogação).
+- **Redações sucessivas**: o Planalto lista a versão revogada e depois a atual — MP 955/2020 e MP
+  808/2017 caducadas ("Vigência encerrada"), Art. 500 revogado em 1968 e revigorado. Artigo repetido em
+  sequência fica com a última; dispositivo repetido em sequência também, se o anterior for revogado.
+- Erros da fonte: `Art.. 154` (ponto duplo, ~20 artigos), `Art. 401A.` sem hífen (vira `401-A`),
+  itens "1)" sob alínea (Art. 678), sobras de riscado ("º (Vigência encerrada)", ") (Revogado…)",
+  "com vigência suspensa pelo Decreto-lei nº 8.987-A, de 1946)") descartadas.
+
+### Efeito colateral nas leis já processadas
+
+Os ajustes acima também valem para CE, CTB e CPM (os seeds foram regerados; CPP, CTN, CDC e CPPM
+saíram idênticos): CE −1 dispositivo (inciso VI do Art. 134 revogado e renumerado), CPM −2 (incisos
+"(Revogado…) Vigência" seguidos de "(revogado)"), CTB com `II-A` do Art. 10 lido certo (antes era
+inciso "II" com texto "A - (revogado)"). As faixas de ids não mudaram (sobram ids livres no fim).
+
+### Limitações
+
+- Artigo recriado pela âncora herda o cabeçalho do artigo anterior; um dispositivo solto dele que
+  sobreviveu ao riscado (ex. `b) (Revogado…)` do Art. 387) fica pendurado no artigo anterior (386).
+- Os anexos do FGTS (tabelas de alíquota do saque-aniversário) ficaram de fora.
+- Estágio e Doméstico alteram outras leis citando-as entre aspas — o texto citado fica no caput do
+  artigo que altera, como no CDC.
+
 ## Descrição de cabeçalho e rubrica de artigo
 
 Duas colunas novas em `artigos`, adicionadas depois das quatro leis acima já estarem no ar
@@ -406,6 +457,12 @@ mysql -h <host> -u <user> -p < api/database/seed_cdc.sql
 mysql -h <host> -u <user> -p < api/database/seed_ctb.sql
 mysql -h <host> -u <user> -p < api/database/seed_cppm.sql
 mysql -h <host> -u <user> -p < api/database/seed_cpm.sql
+mysql -h <host> -u <user> -p < api/database/seed_clt.sql
+mysql -h <host> -u <user> -p < api/database/seed_fgts.sql
+mysql -h <host> -u <user> -p < api/database/seed_temporario.sql
+mysql -h <host> -u <user> -p < api/database/seed_estagio.sql
+mysql -h <host> -u <user> -p < api/database/seed_greve.sql
+mysql -h <host> -u <user> -p < api/database/seed_domestico.sql
 ```
 
 Depois de importar uma lei **nova**, publique a versão offline dela (ver `VERSIONAMENTO.md`):

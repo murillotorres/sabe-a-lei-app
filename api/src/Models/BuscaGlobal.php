@@ -60,6 +60,9 @@ final class BuscaGlobal
         'codigo-transito-brasileiro-1997' => ['ctb'],
         'codigo-penal-militar-1969' => ['cpm'],
         'codigo-processo-penal-militar-1969' => ['cppm'],
+        'consolidacao-leis-trabalho-1943' => ['clt'],
+        'lei-fgts-1990' => ['fgts'],
+        'lei-trabalho-domestico-2015' => ['lc150'],
     ];
 
     /// Sinônimos e termos leigos → termos usados na lei (já normalizados). Direcional:
