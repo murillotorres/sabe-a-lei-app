@@ -17,6 +17,10 @@ final class LeisController
     /// prática, a resposta do livro inteiro.
     private const LIMITE_MAXIMO_POR_PAGINA = 100;
 
+    /// Lote do widget: uma timeline de ~12 horas por requisição.
+    private const ALEATORIOS_PADRAO = 12;
+    private const ALEATORIOS_MAXIMO = 24;
+
     public function categorias(Request $request): void
     {
         Response::json(['categorias' => Categoria::all()]);
@@ -141,24 +145,55 @@ final class LeisController
             Response::error('Artigo não encontrado.', 404);
         }
 
-        $dispositivos = array_map(
-            fn (array $d) => [
-                'id' => (int) $d['id'],
-                'parentId' => $d['parent_id'] !== null ? (int) $d['parent_id'] : null,
-                'tipo' => $d['tipo'],
-                'rotulo' => $d['rotulo'],
-                'texto' => $d['texto'],
-                'nivel' => (int) $d['nivel'],
-                'revogado' => (bool) $d['revogado'],
-                'ordem' => (int) $d['ordem'],
-            ],
-            Artigo::dispositivos($id)
-        );
-
         Response::json([
             'artigo' => $this->formatArtigo($artigo),
-            'dispositivos' => $dispositivos,
+            'dispositivos' => array_map(fn (array $d) => $this->formatarDispositivo($d), Artigo::dispositivos($id)),
         ]);
+    }
+
+    /// Artigos em vigor sorteados, com seus dispositivos — alimenta o widget do
+    /// app. `?leis=slug1,slug2` restringe o sorteio; se nenhuma dessas leis
+    /// existir aqui (ex.: livro ainda não publicado), sorteia entre todas.
+    public function aleatorios(Request $request): void
+    {
+        $quantidade = $this->inteiroPositivo($request->query('quantidade'), 'quantidade') ?? self::ALEATORIOS_PADRAO;
+        $quantidade = min($quantidade, self::ALEATORIOS_MAXIMO);
+
+        $slugs = array_values(array_unique(array_filter(
+            array_map('trim', explode(',', (string) $request->query('leis', ''))),
+            static fn (string $s) => $s !== ''
+        )));
+
+        $artigos = Artigo::aleatorios($slugs, $quantidade);
+        if ($artigos === [] && $slugs !== []) {
+            $artigos = Artigo::aleatorios([], $quantidade);
+        }
+
+        $dispositivos = Artigo::dispositivosDosArtigos(array_map(static fn (array $a) => (int) $a['id'], $artigos));
+
+        Response::json([
+            'artigos' => array_map(fn (array $a) => [
+                'artigo' => $this->formatArtigo($a),
+                'dispositivos' => array_map(
+                    fn (array $d) => $this->formatarDispositivo($d),
+                    $dispositivos[(int) $a['id']] ?? []
+                ),
+            ], $artigos),
+        ]);
+    }
+
+    private function formatarDispositivo(array $d): array
+    {
+        return [
+            'id' => (int) $d['id'],
+            'parentId' => $d['parent_id'] !== null ? (int) $d['parent_id'] : null,
+            'tipo' => $d['tipo'],
+            'rotulo' => $d['rotulo'],
+            'texto' => $d['texto'],
+            'nivel' => (int) $d['nivel'],
+            'revogado' => (bool) $d['revogado'],
+            'ordem' => (int) $d['ordem'],
+        ];
     }
 
     private function formatArtigo(array $a): array

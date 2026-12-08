@@ -30,6 +30,8 @@ $router->get('/auth/me', fn () => $auth->me($request));
 $router->get('/categorias', fn () => $leis->categorias($request));
 $router->get('/leis', fn () => $leis->leis($request));
 $router->get('/leis/:slug/artigos', fn ($params) => $leis->artigos($request, $params));
+// Antes de /artigos/:id, senão ":id" captura "aleatorio".
+$router->get('/artigos/aleatorio', fn () => $leis->aleatorios($request));
 $router->get('/artigos/:id', fn ($params) => $leis->artigo($request, $params));
 $router->get('/busca', fn () => $leis->buscar($request));
 

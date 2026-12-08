@@ -16,6 +16,10 @@ targets:
     platform: iOS
     sources:
       - path: CodigoBrasil
+        # Local.xcconfig já entra por configFiles; listá-la de novo duplica o
+        # grupo Config e o Xcode recusa abrir o projeto.
+        excludes:
+          - Config
     info:
       path: CodigoBrasil/Info.plist
       properties:
@@ -23,6 +27,16 @@ targets:
         UILaunchScreen:
           UIColorName: FundoAbertura
           UIImageName: LogoAbertura
+        # Links do widget: codigobrasil://artigo/<id>?lei=<slug> (LinkDoArtigo).
+        CFBundleURLTypes:
+          - CFBundleURLName: com.murillotorres.codigobrasil
+            CFBundleURLSchemes: [codigobrasil]
+    entitlements:
+      path: CodigoBrasil/CodigoBrasil.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.murillotorres.codigobrasil]
+    dependencies:
+      - target: CodigoBrasilWidget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.murillotorres.codigobrasil
@@ -32,6 +46,32 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         DEVELOPMENT_ASSET_PATHS: "\"CodigoBrasil/Preview Content\""
+        ENABLE_PREVIEWS: YES
+  # Widget "Artigo aleatório" (WidgetKit). Compartilha com o app a pasta
+  # CodigoBrasil/Shared e a URL da API; o lote de artigos fica no App Group.
+  CodigoBrasilWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CodigoBrasilWidget
+      - path: CodigoBrasil/Shared
+      - path: CodigoBrasil/Networking/APIConfig.swift
+    info:
+      path: CodigoBrasilWidget/Info.plist
+      properties:
+        CFBundleDisplayName: "Código Brasil"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: CodigoBrasilWidget/CodigoBrasilWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.murillotorres.codigobrasil]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.murillotorres.codigobrasil.widget
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_PREVIEWS: YES
   # Testes de unidade (Swift Testing) — o detector e o resolvedor de referências
   # entre leis. Rodar: xcodebuild test -scheme CodigoBrasil -only-testing:CodigoBrasilTests
@@ -49,3 +89,15 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CodigoBrasil.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CodigoBrasil"
         BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  CodigoBrasil:
+    build:
+      targets:
+        CodigoBrasil: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [CodigoBrasilTests]
+    archive:
+      config: Release

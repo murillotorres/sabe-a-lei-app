@@ -361,6 +361,63 @@ final class Artigo
         return $stmt->fetch() ?: null;
     }
 
+    /// Artigos em vigor sorteados (widget do app), com slug/título da lei. Com
+    /// `$slugs`, sorteia só entre essas leis; vazio, entre todas. `ORDER BY
+    /// RAND()` varre a tabela, o que é barato para o tamanho do acervo.
+    public static function aleatorios(array $slugs, int $quantidade): array
+    {
+        $sql = 'SELECT artigos.id, artigos.lei_id, artigos.parte, artigos.numero,
+                       artigos.titulo_estrutural, artigos.capitulo_estrutural,
+                       artigos.secao_estrutural, artigos.subsecao_estrutural,
+                       artigos.descricao_estrutural, artigos.rubrica,
+                       artigos.caput, artigos.revogado, artigos.ordem,
+                       leis.slug AS lei_slug, leis.titulo AS lei_titulo
+                FROM artigos
+                INNER JOIN leis ON leis.id = artigos.lei_id
+                WHERE artigos.revogado = 0';
+
+        if ($slugs !== []) {
+            $sql .= ' AND leis.slug IN (' . implode(',', array_fill(0, count($slugs), '?')) . ')';
+        }
+
+        $sql .= ' ORDER BY RAND() LIMIT ?';
+
+        $stmt = Database::connection()->prepare($sql);
+        $posicao = 1;
+        foreach ($slugs as $slug) {
+            $stmt->bindValue($posicao++, $slug, PDO::PARAM_STR);
+        }
+        $stmt->bindValue($posicao, $quantidade, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return $stmt->fetchAll();
+    }
+
+    /// Mapa artigo_id => dispositivos completos (mesmas colunas de `dispositivos`),
+    /// em ordem de leitura — a versão em lote de `dispositivos()`.
+    public static function dispositivosDosArtigos(array $artigoIds): array
+    {
+        if ($artigoIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($artigoIds), '?'));
+        $stmt = Database::connection()->prepare(
+            "SELECT artigo_id, id, parent_id, tipo, rotulo, texto, nivel, revogado, ordem
+             FROM artigo_dispositivos
+             WHERE artigo_id IN ($placeholders)
+             ORDER BY artigo_id, ordem"
+        );
+        $stmt->execute(array_values($artigoIds));
+
+        $porArtigo = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $porArtigo[(int) $row['artigo_id']][] = $row;
+        }
+
+        return $porArtigo;
+    }
+
     public static function dispositivos(int $artigoId): array
     {
         $stmt = Database::connection()->prepare(
