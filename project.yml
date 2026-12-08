@@ -33,3 +33,19 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         DEVELOPMENT_ASSET_PATHS: "\"CodigoBrasil/Preview Content\""
         ENABLE_PREVIEWS: YES
+  # Testes de unidade (Swift Testing) — o detector e o resolvedor de referências
+  # entre leis. Rodar: xcodebuild test -scheme CodigoBrasil -only-testing:CodigoBrasilTests
+  CodigoBrasilTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CodigoBrasilTests
+    dependencies:
+      - target: CodigoBrasil
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.murillotorres.codigobrasil.tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CodigoBrasil.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CodigoBrasil"
+        BUNDLE_LOADER: "$(TEST_HOST)"

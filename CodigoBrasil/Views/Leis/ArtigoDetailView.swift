@@ -38,6 +38,22 @@ struct ArtigoDetailView: View {
     @State private var pedindoLogin = false
     @State private var destaque: UUID?
     @State private var focoAplicado = false
+    /// Dispositivos como vieram da API/livro salvo — as referências precisam da hierarquia.
+    @State private var dispositivos: [ArtigoDispositivo] = []
+    /// Referências a outros artigos e leis, já confirmadas, por chave de texto.
+    @State private var links: [String: [LinkNoTexto]] = [:]
+    /// Textos para os quais os links já foram montados (voltar à tela não refaz).
+    @State private var textosDosLinks: [TextoAncoravel] = []
+    @State private var artigoDoLink: ArtigoDoLink?
+    @State private var livroDoLink: Livro?
+    @State private var intervaloDoLink: IntervaloDoLink?
+    /// Escolhido na lista do intervalo: abre quando a lista termina de fechar.
+    @State private var escolhidoNoIntervalo: ArtigoDoLink?
+    /// Um dispositivo deste artigo a mostrar ("§ 2º deste artigo").
+    @State private var focoInterno: FocoInterno?
+    /// Dispositivos destacados por um instante, ao chegar por uma referência.
+    @State private var realce: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduzirMovimento
 
     private var artigoAtual: Artigo? { artigo ?? resumo }
 
@@ -248,6 +264,10 @@ struct ArtigoDetailView: View {
                 .padding()
             }
             .task(id: artigo?.id) { await aplicarFoco(proxy) }
+            .onChange(of: focoInterno) { _, foco in
+                guard let foco else { return }
+                Task { await mostrar(foco.caminho, proxy) }
+            }
             }
         }
         .background(Color(.systemGroupedBackground))
@@ -256,6 +276,23 @@ struct ArtigoDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $isMostrandoLivro) {
             livroAtual?.destino
+        }
+        // Referências: o artigo citado entra na pilha (voltar retorna a este, na
+        // mesma posição), já rolado até o dispositivo.
+        .navigationDestination(item: $artigoDoLink) { destino in
+            ArtigoDetailView(
+                artigoId: destino.artigo.id, resumo: destino.artigo, livro: Livro.porSlug(destino.leiSlug),
+                foco: destino.dispositivo.map { .dispositivo($0) }
+            )
+        }
+        .navigationDestination(item: $livroDoLink) { livro in
+            livro.destino
+        }
+        .sheet(item: $intervaloDoLink, onDismiss: abrirEscolhidoNoIntervalo) { intervalo in
+            IntervaloDeArtigosView(intervalo: intervalo) { artigo in
+                escolhidoNoIntervalo = ArtigoDoLink(artigo: artigo, leiSlug: intervalo.leiSlug, dispositivo: nil)
+                intervaloDoLink = nil
+            }
         }
         // Sem a barra de tabs nesta tela: o rodapé é da busca.
         .toolbar(.hidden, for: .tabBar)
@@ -291,6 +328,9 @@ struct ArtigoDetailView: View {
             )
         }
         .task { await load() }
+        .task(id: ChaveDosLinks(artigo: artigo?.id, textos: textosAncoraveis.count)) {
+            await carregarLinks()
+        }
         // Refaz quando o texto muda ou quando o artigo termina de carregar.
         .task(id: ChaveDaBusca(texto: searchText, blocos: blocos.count)) {
             await atualizarBusca()
@@ -345,9 +385,12 @@ struct ArtigoDetailView: View {
             textos.values.compactMap { texto in texto.dispositivoId.map { ($0, texto.chave) } },
             uniquingKeysWith: { primeiro, _ in primeiro }
         )
-        let grifos = GrifosDoArtigo(marcas: marcas, chavePorDispositivo: chaves, destaque: destaque) { chave in
-            acoes(paraChave: chave)
-        }
+        let grifos = GrifosDoArtigo(
+            marcas: marcas, chavePorDispositivo: chaves, destaque: destaque,
+            acoes: { chave in acoes(paraChave: chave) },
+            links: links, realce: realce,
+            abrirLink: { abrirLink($0) }, previaDoLink: { previa(de: $0) }
+        )
         return (grifos, alterados)
     }
 
@@ -443,7 +486,8 @@ struct ArtigoDetailView: View {
         }
     }
 
-    /// Chegando de "Minhas anotações": rola até o trecho e o destaca por um instante.
+    /// Chegando de "Minhas anotações" ou de uma referência: rola até o trecho
+    /// (ou dispositivo) e o destaca por um instante.
     private func aplicarFoco(_ proxy: ScrollViewProxy) async {
         guard let foco, !focoAplicado, artigo != nil else { return }
         focoAplicado = true
@@ -451,6 +495,11 @@ struct ArtigoDetailView: View {
         var alvo: String?
         var grifoId: UUID?
         switch foco {
+        case .dispositivo(let caminho):
+            // Espera os cards aparecerem antes de rolar.
+            try? await Task.sleep(for: .milliseconds(300))
+            await mostrar(caminho, proxy)
+            return
         case .grifo(let id):
             grifoId = id
         case .anotacao(let id):
@@ -485,6 +534,94 @@ struct ArtigoDetailView: View {
         return bloco.map { Self.idDoCard($0.id) } ?? Self.idDoCaput
     }
 
+    // MARK: Referências
+
+    fileprivate static func idDoSubitem(_ dispositivoId: Int) -> String { "subitem-\(dispositivoId)" }
+
+    /// Referências do artigo como links: os do próprio artigo já aparecem; os que
+    /// levam a outro artigo, quando o destino é confirmado (no aparelho ou na API).
+    private func carregarLinks() async {
+        guard let artigo, let slug = livroAtual?.slug, !textosAncoraveis.isEmpty,
+              textosDosLinks != textosAncoraveis else { return }
+        let textos = textosAncoraveis
+        let resolvidas = await LinksDoArtigo.resolver(textos: textos, artigo: artigo, dispositivos: dispositivos, leiSlug: slug)
+        guard !Task.isCancelled else { return }
+        links = LinksDoArtigo.imediatos(resolvidas)
+        let confirmados = await LinksDoArtigo.confirmar(resolvidas, artigoAberto: artigo)
+        guard !Task.isCancelled else { return }
+        links = confirmados
+        textosDosLinks = textos
+    }
+
+    private func abrirLink(_ link: LinkNoTexto) {
+        switch link.destino {
+        case .noArtigoAberto(let caminho):
+            focoInterno = FocoInterno(caminho: caminho)
+        case .artigo(let artigo, let leiSlug, let dispositivo):
+            artigoDoLink = ArtigoDoLink(artigo: artigo, leiSlug: leiSlug, dispositivo: dispositivo)
+        case .intervalo(let leiSlug, let parte, let de, let ate):
+            intervaloDoLink = IntervaloDoLink(leiSlug: leiSlug, parte: parte, de: de, ate: ate)
+        case .livro(let slug):
+            livroDoLink = Livro.porSlug(slug)
+        }
+    }
+
+    private func abrirEscolhidoNoIntervalo() {
+        guard let escolhido = escolhidoNoIntervalo else { return }
+        escolhidoNoIntervalo = nil
+        artigoDoLink = escolhido
+    }
+
+    /// O que o toque longo num link mostra.
+    private func previa(de link: LinkNoTexto) -> PreviaDoLink {
+        switch link.destino {
+        case .noArtigoAberto(let caminho):
+            let localizador = LocalizadorDeDispositivo(dispositivos: dispositivos)
+            let chave = localizador.chaves(caminho).first
+            let descricao = chave == Ancoragem.chaveDoCaput ? "caput" : chave.flatMap(localizador.descricao(daChave:)) ?? ""
+            return PreviaDoLink(
+                // "inciso IV" → "Inciso IV"
+                titulo: descricao.prefix(1).uppercased() + descricao.dropFirst(),
+                subtitulo: [tituloGrande, livroAtual?.nomeCompleto].compactMap { $0 }.joined(separator: " · "),
+                texto: chave.flatMap { textosPorChave[$0]?.texto }, acao: "Mostrar neste artigo"
+            )
+        case .artigo(let artigo, let leiSlug, let dispositivo):
+            let partes = [artigo.titulo] + (dispositivo?.passos.filter { $0 != .caput }.map(\.descricao) ?? [])
+            return PreviaDoLink(
+                titulo: partes.joined(separator: ", "), subtitulo: Livro.porSlug(leiSlug)?.nomeCompleto,
+                texto: [artigo.rubrica, artigo.caput].compactMap { $0 }.joined(separator: "\n"), acao: "Abrir artigo"
+            )
+        case .intervalo(let leiSlug, _, let de, let ate):
+            return PreviaDoLink(
+                titulo: "Arts. \(de.numero) a \(ate.numero)", subtitulo: Livro.porSlug(leiSlug)?.nomeCompleto,
+                texto: nil, acao: "Ver artigos"
+            )
+        case .livro(let slug):
+            return PreviaDoLink(titulo: Livro.porSlug(slug)?.nomeCompleto ?? "", texto: nil, acao: "Abrir livro")
+        }
+    }
+
+    /// Rola até o dispositivo e o destaca por um instante.
+    private func mostrar(_ caminho: CaminhoDoDispositivo, _ proxy: ScrollViewProxy) async {
+        let localizador = LocalizadorDeDispositivo(dispositivos: dispositivos)
+        let chaves = localizador.chaves(caminho)
+        guard let primeira = chaves.first else { return }
+        withAnimation(reduzirMovimento ? nil : .default) {
+            proxy.scrollTo(idDeRolagem(chave: primeira), anchor: .center)
+        }
+        withAnimation(.easeIn(duration: 0.2)) { realce = Set(chaves) }
+        let descricao = primeira == Ancoragem.chaveDoCaput ? "Caput" : localizador.descricao(daChave: primeira)
+        if let descricao { UIAccessibility.post(notification: .announcement, argument: descricao) }
+        try? await Task.sleep(for: .seconds(1.2))
+        withAnimation(.easeOut(duration: 0.6)) { realce = [] }
+    }
+
+    /// Para onde rolar: o caput, o card do parágrafo/inciso ou a linha da alínea dentro dele.
+    private func idDeRolagem(chave: String) -> String {
+        guard let dispositivoId = textosPorChave[chave]?.dispositivoId else { return Self.idDoCaput }
+        return blocos.contains { $0.principal.id == dispositivoId } ? Self.idDoCard(dispositivoId) : Self.idDoSubitem(dispositivoId)
+    }
+
     private func load() async {
         isLoading = true
         errorMessage = nil
@@ -493,6 +630,7 @@ struct ArtigoDetailView: View {
         do {
             let response = try await RepositorioDeLivros.detalhe(artigoId: artigoId)
             artigo = response.artigo
+            dispositivos = response.dispositivos
             blocos = BlocoDispositivo.agrupar(response.dispositivos)
             textosAncoraveis = Ancoragem.textos(caput: response.artigo.caput, dispositivos: response.dispositivos)
             if let slug = livroAtual?.slug {
@@ -520,6 +658,7 @@ private struct ArtigoCaputCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
+        .realceDeReferencia(grifos.realce.contains(Ancoragem.chaveDoCaput), cantos: 14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -608,12 +747,14 @@ struct DispositivoCardView: View {
 
                 ForEach(bloco.subitens) { subitem in
                     SubitemView(subitem: subitem, nivelDoCard: dispositivo.nivel, grifos: grifos)
+                        .id(ArtigoDetailView.idDoSubitem(subitem.id))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .realceDeReferencia(grifos.realce.contains(grifos.chavePorDispositivo[dispositivo.id] ?? ""), cantos: 12)
         .background(
             destacado ? Color.yellow.opacity(0.25) : Color(.secondarySystemGroupedBackground),
             in: RoundedRectangle(cornerRadius: 12)
@@ -653,6 +794,7 @@ private struct SubitemView: View {
             }
             .padding(.top, 3)
         }
+        .realceDeReferencia(grifos.realce.contains(grifos.chavePorDispositivo[subitem.id] ?? ""), cantos: 8, margem: 4)
         .padding(.leading, CGFloat(max(0, subitem.nivel - nivelDoCard - 1)) * 16)
         .opacity(subitem.revogado ? 0.6 : 1)
     }
@@ -767,6 +909,20 @@ private extension ArtigoDispositivo {
 }
 
 private extension View {
+    /// Fundo verde suave, por um instante, no dispositivo a que uma referência
+    /// levou. Fica entre o fundo do card e o texto.
+    func realceDeReferencia(_ ativo: Bool, cantos: CGFloat, margem: CGFloat = 0) -> some View {
+        background {
+            if ativo {
+                RoundedRectangle(cornerRadius: cantos)
+                    .fill(Color(uiColor: .referencia).opacity(0.16))
+                    .strokeBorder(Color(uiColor: .referencia).opacity(0.5), lineWidth: 1.5)
+                    .padding(-margem)
+                    .transition(.opacity)
+            }
+        }
+    }
+
     /// Por padrão o sistema esconde a barra de navegação inteira (botão voltar e
     /// título) quando a busca ganha foco. Isso mantém o cabeçalho na tela.
     /// Só existe a partir do iOS 17.1.
@@ -812,10 +968,31 @@ private struct ChaveDaBusca: Equatable {
     let blocos: Int
 }
 
-/// Grifo ou anotação a mostrar quando o artigo abre.
+/// Grifo, anotação ou dispositivo a mostrar quando o artigo abre.
 enum FocoNoArtigo: Hashable {
     case grifo(UUID)
     case anotacao(UUID)
+    /// Chegando por uma referência ("art. 5º, XXXIX"): o dispositivo citado.
+    case dispositivo(CaminhoDoDispositivo)
+}
+
+/// Artigo aberto a partir de uma referência no texto.
+private struct ArtigoDoLink: Hashable {
+    let artigo: Artigo
+    let leiSlug: String
+    let dispositivo: CaminhoDoDispositivo?
+}
+
+/// Pedido para mostrar um dispositivo do próprio artigo; o id faz tocar de
+/// novo no mesmo link funcionar outra vez.
+private struct FocoInterno: Equatable {
+    let id = UUID()
+    let caminho: CaminhoDoDispositivo
+}
+
+private struct ChaveDosLinks: Equatable {
+    let artigo: Int?
+    let textos: Int
 }
 
 /// Qual nota está sendo escrita/editada.
@@ -836,23 +1013,31 @@ private enum EdicaoDeNota: Identifiable {
     }
 }
 
-/// O que os cards precisam para desenhar e editar os grifos.
+/// O que os cards precisam para desenhar os textos: grifos (e como editá-los)
+/// e as referências a outros artigos e leis.
 struct GrifosDoArtigo {
     var marcas: [String: [MarcaNoTexto]] = [:]
     /// Chave de ancoragem de cada dispositivo (ver `Ancoragem`).
     var chavePorDispositivo: [Int: String] = [:]
     var destaque: UUID?
     var acoes: ((String) -> AcoesDoTexto)?
+    var links: [String: [LinkNoTexto]] = [:]
+    /// Chaves dos dispositivos destacados ao chegar por uma referência.
+    var realce: Set<String> = []
+    var abrirLink: ((LinkNoTexto) -> Void)?
+    var previaDoLink: ((LinkNoTexto) -> PreviaDoLink)?
 
     /// Texto grifável de um dispositivo. Sem chave (artigo ainda carregando),
-    /// o texto aparece sem ações.
+    /// o texto aparece sem ações nem links.
     @MainActor
     func texto(_ texto: String, chave: String?, estilo: UIFont.TextStyle) -> some View {
         TextoGrifavel(
             texto: texto, estilo: estilo,
             marcas: chave.flatMap { marcas[$0] } ?? [],
             destaque: destaque,
-            acoes: chave.flatMap { chave in acoes?(chave) }
+            acoes: chave.flatMap { chave in acoes?(chave) },
+            links: chave.flatMap { links[$0] } ?? [],
+            abrirLink: abrirLink, previaDoLink: previaDoLink
         )
     }
 }

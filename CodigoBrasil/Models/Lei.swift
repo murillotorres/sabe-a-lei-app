@@ -27,7 +27,7 @@ enum ParteConstitucional: String, Codable, CaseIterable {
     }
 }
 
-struct Artigo: Codable, Identifiable, Equatable {
+struct Artigo: Codable, Identifiable, Hashable {
     let id: Int
     let parte: String
     let numero: String
@@ -61,7 +61,7 @@ struct Artigo: Codable, Identifiable, Equatable {
     }
 }
 
-struct TrechoCorrespondente: Codable, Equatable {
+struct TrechoCorrespondente: Codable, Hashable {
     let tipo: String
     let rotulo: String
     let texto: String
